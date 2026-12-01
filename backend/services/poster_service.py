@@ -7,7 +7,19 @@ import requests
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-DB_PATH = PROJECT_ROOT / "database" / "cinesearch.db"
+
+_configured_db_path = Path(
+    os.environ.get(
+        "CINESEARCH_DB_PATH",
+        str(PROJECT_ROOT / "database" / "cinesearch.db")
+    )
+)
+
+DB_PATH = (
+    _configured_db_path
+    if _configured_db_path.is_absolute()
+    else PROJECT_ROOT / _configured_db_path
+)
 
 TMDB_API_URL = "https://api.themoviedb.org/3/movie"
 TMDB_IMAGE_BASE = "https://image.tmdb.org/t/p/w500"
@@ -16,66 +28,54 @@ _poster_cache = {}
 
 
 def get_db_connection():
-    return sqlite3.connect(DB_PATH, timeout=10)
-
-
-def initialize_poster_cache():
-    """Create persistent poster cache table once."""
-    connection = get_db_connection()
-
-    try:
-        connection.execute("""
-            CREATE TABLE IF NOT EXISTS poster_cache (
-                movie_id INTEGER PRIMARY KEY,
-                poster_url TEXT,
-                cached_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-            )
-        """)
-        connection.commit()
-    finally:
-        connection.close()
+    return sqlite3.connect(str(DB_PATH), timeout=10)
 
 
 def get_movie_poster(movie_id):
-    """Return poster URL using memory, SQLite, or TMDB."""
+    """Return a poster URL using memory, optional SQLite cache, or TMDB."""
 
-    # 1. Check in-memory cache.
     if movie_id in _poster_cache:
         return _poster_cache[movie_id]
 
     api_key = os.getenv("TMDB_API_KEY")
 
-    if not api_key:
-        return None
-
-    # 2. Check SQLite and retrieve TMDB ID
-    # using a single database connection.
-    connection = get_db_connection()
-
     try:
-        cached_row = connection.execute(
-            "SELECT poster_url FROM poster_cache WHERE movie_id = ?",
-            (movie_id,)
-        ).fetchone()
+        connection = get_db_connection()
 
-        if cached_row:
-            _poster_cache[movie_id] = cached_row[0]
-            return cached_row[0]
+        try:
+            cached_row = None
 
-        movie_row = connection.execute(
-            "SELECT tmdb_id FROM movie WHERE movie_id = ?",
-            (movie_id,)
-        ).fetchone()
+            # Read an existing poster cache if the table is available.
+            try:
+                cached_row = connection.execute(
+                    "SELECT poster_url FROM poster_cache WHERE movie_id = ?",
+                    (movie_id,)
+                ).fetchone()
+            except sqlite3.OperationalError:
+                pass
 
-        tmdb_id = movie_row[0] if movie_row else None
+            if cached_row:
+                _poster_cache[movie_id] = cached_row[0]
+                return cached_row[0]
 
-    finally:
-        connection.close()
+            movie_row = connection.execute(
+                "SELECT tmdb_id FROM movie WHERE movie_id = ?",
+                (movie_id,)
+            ).fetchone()
 
-    if not tmdb_id:
+            tmdb_id = movie_row[0] if movie_row else None
+
+        finally:
+            connection.close()
+
+    except sqlite3.Error as error:
+        print(f"Poster database lookup failed: {error}")
         return None
 
-    # 3. Request poster from TMDB.
+    if not tmdb_id or not api_key:
+        _poster_cache[movie_id] = None
+        return None
+
     try:
         response = requests.get(
             f"{TMDB_API_URL}/{tmdb_id}",
@@ -93,32 +93,14 @@ def get_movie_poster(movie_id):
             if poster_path else None
         )
 
-        # 4. Save result in persistent SQLite cache.
-        connection = get_db_connection()
-
-        try:
-            connection.execute("""
-                INSERT OR REPLACE INTO poster_cache
-                (movie_id, poster_url, cached_at)
-                VALUES (?, ?, CURRENT_TIMESTAMP)
-            """, (movie_id, poster_url))
-
-            connection.commit()
-
-        finally:
-            connection.close()
-
+        # Keep the result in memory; do not write to SQLite.
         _poster_cache[movie_id] = poster_url
 
         return poster_url
 
-    except requests.RequestException as error:
+    except (requests.RequestException, ValueError) as error:
         print(
             f"TMDB poster lookup failed for movie "
             f"{movie_id}: {error}"
         )
         return None
-
-
-# Initialize cache table when the service loads.
-initialize_poster_cache()

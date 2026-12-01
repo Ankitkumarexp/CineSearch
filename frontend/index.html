@@ -1,14 +1,29 @@
-﻿<!doctype html>
+<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#090b12">
+  <meta name="cinesearch-build" content="2026.11.20-search-repair-2.2.0">
   <title>CineSearch — Discover your next favourite</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="style.css">
+  <style>
+    .poster-fallback { min-height: 190px; width: 100%; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 9px; padding: 18px; text-align: center; color: #e7e5f2; background: radial-gradient(circle at 50% 25%, #393052 0, #202033 48%, #151725 100%); }
+    .poster-fallback[hidden] { display: none !important; }
+    .poster-fallback > span { font-size: 2rem; opacity: .8; }
+    .poster-fallback strong { font-size: .95rem; line-height: 1.3; }
+    .poster-fallback small { color: #b9b6ca; }
+    .movie-poster-wrap { overflow: hidden; background: #171a29; }
+    .results-pagination { display: flex; justify-content: center; padding: 24px 0 8px; }
+    #apiStatus[data-state="error"] { color: #ff9b9b; }
+    #apiStatus[data-state="warning"] { color: #f4c979; }
+    #apiStatus[data-state="success"] { color: #93d8b3; }
+    button:disabled { opacity: .65; cursor: wait; }
+    .history-query { border: 0; padding: 0; color: inherit; background: transparent; font: inherit; text-align: left; cursor: pointer; }
+  </style>
 </head>
 <body>
   <div class="ambient ambient-one"></div>
@@ -38,10 +53,10 @@
         <div class="search">
           <span class="search-icon" aria-hidden="true">⌕</span>
           <input id="searchInput" placeholder="Search movies, e.g. Inception..." autocomplete="off" aria-label="Search movies">
-          <button id="searchButton"><span>Search movies</span><span aria-hidden="true">→</span></button>
+          <button id="searchButton" type="button"><span>Search movies</span><span aria-hidden="true">→</span></button>
           <ul id="suggestions" hidden></ul>
         </div>
-        <p id="apiStatus" class="status"><span class="status-dot"></span> Connecting to CineSearch backend…</p>
+        <p id="apiStatus" class="status" aria-live="polite"><span class="status-dot"></span> Connecting to CineSearch backend…</p>
       </div>
       <div class="hero-art" aria-hidden="true">
         <div class="hero-orbit orbit-one"></div>
@@ -60,19 +75,13 @@
           <h2>Explore movies</h2>
           <p class="section-subtitle">The next watch is only a search away.</p>
         </div>
-        <span id="resultCount" class="result-count">0 movies</span>
+        <span id="resultCount" class="result-count" aria-live="polite">0 movies</span>
       </div>
 
       <div class="filters">
         <label>Genre
           <select id="genreFilter">
             <option value="">All genres</option>
-            <option>Action</option>
-            <option>Adventure</option>
-            <option>Animation</option>
-            <option>Comedy</option>
-            <option>Drama</option>
-            <option>Sci-Fi</option>
           </select>
         </label>
         <label class="rating">Minimum rating <b id="ratingValue">Any</b>
@@ -82,7 +91,12 @@
       </div>
 
       <div id="results" class="grid">
-        <div class="empty">Enter a movie title to search.</div>
+        <div class="empty">Enter a movie title or choose a genre.</div>
+      </div>
+      <div class="results-pagination">
+        <button id="loadMoreButton" class="clear" type="button" hidden>
+          Load more movies
+        </button>
       </div>
     </section>
 
@@ -177,6 +191,6 @@
     <p>BUILT FOR THE LOVE OF MOVIES</p>
     <span>© CineSearch · Movie discovery made simple</span>
   </footer>
-  <script src="script.js"></script>
+  <script src="script.js?v=20261120-search-status-race-fix-3"></script>
 </body>
 </html>

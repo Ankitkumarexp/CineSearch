@@ -23,7 +23,7 @@ class PrefixTrie:
                 node.movie_titles.append(phrase)
         node.is_end = True
 
-    def search_prefix(self, prefix: str, limit: int = 5) -> list[str]:
+    def search_prefix(self, prefix: str, limit: int | None = 5) -> list[str]:
         """
         Diye gaye prefix se match hone wale top titles return karta hai.
         Time Complexity: O(L) where L is prefix length.
@@ -34,7 +34,7 @@ class PrefixTrie:
             if char not in node.children:
                 return []
             node = node.children[char]
-        return node.movie_titles[:limit]
+        return node.movie_titles if limit is None else node.movie_titles[:max(0, limit)]
 
 
 # Quick test block

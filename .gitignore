@@ -229,3 +229,6 @@ database/*.db-wal
 database/*.db-shm
 # CineSearch temporary backups
 *_backup.*
+
+# Allow only the small Render demo database
+!database/cinesearch_demo.db

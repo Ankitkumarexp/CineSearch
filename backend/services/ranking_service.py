@@ -1,18 +1,35 @@
-
+﻿
+import os
 import sqlite3
 import math
 from pathlib import Path
+
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-DB_PATH = PROJECT_ROOT / "database" / "cinesearch.db"
+
+_configured_db_path = Path(
+    os.environ.get(
+        "CINESEARCH_DB_PATH",
+        str(PROJECT_ROOT / "database" / "cinesearch.db")
+    )
+)
+
+DB_PATH = (
+    _configured_db_path
+    if _configured_db_path.is_absolute()
+    else PROJECT_ROOT / _configured_db_path
+)
 
 _movies_cache = []
+_movies_loaded = False
+
 _title_vectorizer = None
 _genre_vectorizer = None
 _title_matrix = None
 _genre_matrix = None
+
 _composite_scores = {}
 
 
@@ -57,16 +74,18 @@ def load_ranking_data():
         connection.close()
 
 
-def prepare_ranking_models():
-    global _movies_cache, _title_vectorizer
-    global _genre_vectorizer, _title_matrix, _genre_matrix
-    global _composite_scores
 
-    if _movies_cache:
+def ensure_movie_data_loaded():
+    """Load movie metadata and popularity scores without building TF-IDF models."""
+    global _movies_cache, _movies_loaded, _composite_scores
+
+    if _movies_loaded:
         return
 
     _movies_cache = load_ranking_data()
+
     if not _movies_cache:
+        _movies_loaded = True
         return
 
     counts = [m["rating_count"] for m in _movies_cache]
@@ -76,15 +95,30 @@ def prepare_ranking_models():
     for movie in _movies_cache:
         popularity = math.log1p(movie["rating_count"]) / max_log
         rating_score = movie["average_rating"] / 5
+
         _composite_scores[movie["id"]] = (
             0.5 * popularity + 0.5 * rating_score
         )
+
+    _movies_loaded = True
+
+
+def prepare_ranking_models():
+    """Build TF-IDF models only when search ranking needs them."""
+    global _title_vectorizer, _genre_vectorizer
+    global _title_matrix, _genre_matrix
+
+    ensure_movie_data_loaded()
+
+    if not _movies_cache or _title_matrix is not None:
+        return
 
     titles = [m["title"] or "" for m in _movies_cache]
     genres = [" ".join(m["genres"]) for m in _movies_cache]
 
     _title_vectorizer = TfidfVectorizer(
-        stop_words="english", ngram_range=(1, 2)
+        stop_words="english",
+        ngram_range=(1, 2)
     )
     _title_matrix = _title_vectorizer.fit_transform(titles)
 
@@ -114,7 +148,7 @@ def rank_movies(query, limit=10):
 
 
 def recommend_popular(limit=10):
-    prepare_ranking_models()
+    ensure_movie_data_loaded()
     return sorted(
         _movies_cache,
         key=lambda m: _composite_scores.get(m["id"], 0),
@@ -123,7 +157,7 @@ def recommend_popular(limit=10):
 
 
 def recommend_by_genre(genre, limit=10):
-    prepare_ranking_models()
+    ensure_movie_data_loaded()
     matches = [
         m for m in _movies_cache
         if any(g.lower() == genre.lower() for g in m["genres"])
@@ -160,7 +194,7 @@ def build_user_genre_profile(user_id):
 
 
 def recommend_genre_affinity(user_id, limit=10):
-    prepare_ranking_models()
+    ensure_movie_data_loaded()
     profile = build_user_genre_profile(user_id)
     if not profile:
         return []
@@ -201,7 +235,7 @@ def recommend_genre_affinity(user_id, limit=10):
 
 
 def recommend_cooccurrence(user_id, limit=10):
-    prepare_ranking_models()
+    ensure_movie_data_loaded()
     connection = get_connection()
     try:
         rows = connection.execute("""
@@ -260,7 +294,7 @@ def recommend_jaccard(user_id, limit=10, min_common_users=5):
     if limit <= 0 or min_common_users <= 0:
         return []
 
-    prepare_ranking_models()
+    ensure_movie_data_loaded()
 
     if not _movies_cache:
         return []
@@ -369,3 +403,4 @@ def recommend_jaccard(user_id, limit=10, min_common_users=5):
         results.append(item)
 
     return results
+
