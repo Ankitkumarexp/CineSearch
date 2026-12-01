@@ -4,8 +4,6 @@ import sqlite3
 import math
 from pathlib import Path
 
-from sklearn.feature_extraction.text import TfidfVectorizer
-from sklearn.metrics.pairwise import cosine_similarity
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
@@ -105,9 +103,10 @@ def ensure_movie_data_loaded():
 
 def prepare_ranking_models():
     """Build TF-IDF models only when search ranking needs them."""
+    from sklearn.feature_extraction.text import TfidfVectorizer
+
     global _title_vectorizer, _genre_vectorizer
     global _title_matrix, _genre_matrix
-
     ensure_movie_data_loaded()
 
     if not _movies_cache or _title_matrix is not None:
@@ -129,6 +128,8 @@ def prepare_ranking_models():
 
 
 def rank_movies(query, limit=10):
+    from sklearn.metrics.pairwise import cosine_similarity
+
     prepare_ranking_models()
     if not query or not query.strip() or not _movies_cache:
         return []

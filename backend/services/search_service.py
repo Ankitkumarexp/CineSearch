@@ -9,12 +9,12 @@ inside a normal search request. If movie_stats is absent, rating summaries are
 read only when rating.movie_id already has an index; otherwise search proceeds
 without card ratings rather than performing a full-table scan on every query.
 """
-
 from __future__ import annotations
 
 import os
 import re
 import sqlite3
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -164,29 +164,59 @@ def load_movies() -> list[dict[str, Any]]:
         connection.close()
 
 
-# The project intentionally keeps its inverted index and Trie in memory.
-movies = load_movies()
-movie_lookup = {movie["id"]: movie for movie in movies}
-_title_popularity: dict[str, tuple[int, float]] = {}
-for _movie in movies:
-    _title = str(_movie.get("title") or "")
-    _popularity = (
-        int(_movie.get("catalogue_rating_count") or 0),
-        float(_movie.get("catalogue_average_rating") or 0.0),
-    )
-    if _popularity > _title_popularity.get(_title, (-1, -1.0)):
-        _title_popularity[_title] = _popularity
-movie_index = InvertedIndex()
-movie_trie = PrefixTrie()
+# Search data is loaded only when a search-related function is called.
+movies = []
+movie_lookup = {}
+_title_popularity = {}
+movie_index = None
+movie_trie = None
 
-for _movie in movies:
-    _title = str(_movie.get("title") or "")
-    _genre_text = " ".join(_movie.get("genres", []))
-    # Index title and genre terms so a query such as "Comedy" can find films
-    # even when the word does not occur in the title.
-    movie_index.add_document(_movie["id"], f"{_title} {_genre_text}")
-    if _title:
-        movie_trie.insert(_title)
+_search_data_loaded = False
+_search_data_lock = threading.Lock()
+
+
+def ensure_search_data_loaded():
+    global movies, movie_lookup, _title_popularity
+    global movie_index, movie_trie, _search_data_loaded
+
+    if _search_data_loaded:
+        return
+
+    with _search_data_lock:
+        if _search_data_loaded:
+            return
+
+        loaded_movies = load_movies()
+        loaded_lookup = {
+            movie["id"]: movie for movie in loaded_movies
+        }
+
+        popularity = {}
+        index = InvertedIndex()
+        trie = PrefixTrie()
+
+        for movie in loaded_movies:
+            title = str(movie.get("title") or "")
+            score = (
+                int(movie.get("catalogue_rating_count") or 0),
+                float(movie.get("catalogue_average_rating") or 0.0),
+            )
+
+            if score > popularity.get(title, (-1, -1.0)):
+                popularity[title] = score
+
+            genre_text = " ".join(movie.get("genres", []))
+            index.add_document(movie["id"], f"{title} {genre_text}")
+
+            if title:
+                trie.insert(title)
+
+        movies = loaded_movies
+        movie_lookup = loaded_lookup
+        _title_popularity = popularity
+        movie_index = index
+        movie_trie = trie
+        _search_data_loaded = True
 
 
 def _normalise_genre(value: Any) -> str:
@@ -212,12 +242,13 @@ def _movie_matches_genre(movie: dict[str, Any], wanted: str) -> bool:
 
 def get_available_genres() -> list[str]:
     """Return all genres present in the loaded catalogue."""
+    ensure_search_data_loaded()
     unique = {
         str(genre).strip()
         for movie in movies
         for genre in (movie.get("genres") or [])
         if str(genre).strip()
-    }
+    } 
     return sorted(unique, key=str.casefold)
 
 
@@ -313,6 +344,8 @@ def search_movies_page(
     min_rating: float = 0.0,
 ) -> dict[str, Any]:
     """Search by title and genre, or browse a genre, with pagination."""
+    ensure_search_data_loaded()
+
     query = str(query or "").strip()
     genre = str(genre or "").strip()
     mode = str(mode or "and").strip().lower()
@@ -441,6 +474,8 @@ def search_movies(query: str, mode: str = "and", limit: int = PAGE_SIZE_DEFAULT)
 
 
 def autocomplete_movies(query: str, limit: int = 6):
+    ensure_search_data_loaded()
+
     query = str(query or "").strip()
     if not query:
         return []
@@ -460,6 +495,8 @@ def autocomplete_movies(query: str, limit: int = 6):
 
 
 def get_movie_by_id(movie_id: int):
+    ensure_search_data_loaded()
+
     try:
         return movie_lookup.get(int(movie_id))
     except (TypeError, ValueError):
@@ -484,8 +521,9 @@ def get_movie_ratings(movie_id: int):
     finally:
         connection.close()
 
-
 def get_search_service_meta() -> dict[str, Any]:
+    ensure_search_data_loaded()
+
     connection = get_connection()
     try:
         stats_columns = _table_columns(connection, "movie_stats")
